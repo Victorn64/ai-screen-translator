@@ -1,67 +1,104 @@
 @echo off
-setlocal EnableDelayedExpansion
+setlocal EnableExtensions
 chcp 65001 > nul
 title Screen Translator Launcher
 
-:: 1. Указываем путь к моделям для текущего сеанса
-set "OLLAMA_MODELS=G:\OllamaModels"
+set "ROOT=%~dp0"
+set "MODEL_NAME=translategemma:4b"
+cd /d "%ROOT%"
 
-echo [INFO] Запускаю Screen Translator...
+echo [INFO] Starting Screen Translator...
 
-:: 2. Проверка окружения
-if exist "venv\Scripts\activate.bat" (
-    echo [OK] Использую виртуальное окружение.
-    call venv\Scripts\activate
+rem 1) Select Python executable
+set "PYTHON_EXE="
+if exist "%ROOT%venv\Scripts\python.exe" (
+    set "PYTHON_EXE=%ROOT%venv\Scripts\python.exe"
+    echo [OK] Using venv Python.
 ) else (
-    echo [INFO] Виртуальное окружение не найдено, использую глобальный Python.
+    where python > nul 2>&1
+    if errorlevel 1 (
+        echo [ERROR] Python is not found in PATH.
+        echo [INFO] Run install_all.bat first.
+        goto FAIL
+    )
+    set "PYTHON_EXE=python"
+    echo [WARN] venv is missing, using system Python.
 )
 
-:: 3. Проверка Ollama
-netstat -ano | findstr :11434 > nul
-if %ERRORLEVEL% equ 0 (
-    echo [OK] Ollama уже работает.
+rem 2) Check Ollama CLI
+where ollama > nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] Ollama is not found in PATH.
+    echo [INFO] Install Ollama or run install_all.bat.
+    goto FAIL
+)
+
+rem 3) Ensure Ollama server is ready
+call :is_ollama_ready
+if not errorlevel 1 (
+    echo [OK] Ollama server is already running.
     goto CHECK_MODEL
 )
 
-echo [INFO] Запускаю Ollama (появится в трее)...
-:: Запускаем без 'serve', чтобы открылось GUI-приложение с иконкой
-start "" "ollama"
+echo [INFO] Ollama server is not responding. Starting: ollama serve
+start "Ollama Server" /MIN cmd /c "ollama serve"
 
-echo [INFO] Ожидание инициализации...
-set retry_count=0
-:WAIT_OLLAMA
-timeout /t 2 > nul
-netstat -ano | findstr :11434 > nul
-if %ERRORLEVEL% equ 0 (
-    echo [OK] Ollama готова.
-    goto CHECK_MODEL
+echo [INFO] Waiting for Ollama (up to 20 sec)...
+call :wait_for_ollama 20
+if errorlevel 1 (
+    echo [ERROR] Ollama did not become ready in time.
+    echo [INFO] Try running manually: ollama serve
+    goto FAIL
 )
-set /a retry_count+=1
-if %retry_count% gtr 15 (
-    echo [ERROR] Не удалось дождаться запуска Ollama.
-    pause
-    exit /b
-)
-goto WAIT_OLLAMA
+echo [OK] Ollama server is ready.
 
+rem 4) Check model
 :CHECK_MODEL
-:: 4. Проверка модели
-ollama show translategemma:4b > nul 2>&1
-if %ERRORLEVEL% neq 0 (
-    echo [WARNING] Модель translategemma:4b не найдена.
-    echo [INFO] Проверьте путь: %OLLAMA_MODELS%
-    pause
-) else (
-    echo [OK] Модель подтверждена.
+echo [INFO] Checking model %MODEL_NAME%...
+ollama show %MODEL_NAME% > nul 2>&1
+if errorlevel 1 (
+    echo [WARN] Model %MODEL_NAME% was not found.
+    echo [INFO] Running: ollama pull %MODEL_NAME%
+    ollama pull %MODEL_NAME%
+    if errorlevel 1 (
+        echo [ERROR] Failed to download model %MODEL_NAME%.
+        goto FAIL
+    )
 )
+echo [OK] Model is ready.
 
-:: 5. Запуск программы
-echo [INFO] Запускаю main.py...
-python main.py
+rem 5) Start application
+echo [INFO] Starting main.py...
+"%PYTHON_EXE%" "%ROOT%main.py"
+set "APP_EXIT=%ERRORLEVEL%"
 
-if %ERRORLEVEL% neq 0 (
+if not "%APP_EXIT%"=="0" (
     echo.
-    echo [ERROR] Код ошибки Python: %ERRORLEVEL%.
-    pause
+    echo [ERROR] Application exited with code %APP_EXIT%.
+    goto FAIL
 )
+
+echo [INFO] Application exited successfully.
+exit /b 0
+
+:is_ollama_ready
+ollama list > nul 2>&1
+exit /b %ERRORLEVEL%
+
+:wait_for_ollama
+set /a "TRIES=%~1"
+if "%TRIES%"=="" set /a "TRIES=15"
+set /a "I=0"
+:WAIT_LOOP
+call :is_ollama_ready
+if not errorlevel 1 exit /b 0
+set /a "I+=1"
+if %I% geq %TRIES% exit /b 1
+timeout /t 1 /nobreak > nul
+goto WAIT_LOOP
+
+:FAIL
+echo.
+echo [FAILED] Launch was not completed.
 pause
+exit /b 1

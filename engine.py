@@ -31,6 +31,15 @@ class TranslatorEngine:
             'pt': 'Portuguese'
         }
 
+        self.DIRECTION_HINTS = {
+            'general': "Use neutral, natural style suitable for a wide audience.",
+            'it': "Use precise IT/software terminology and keep technical terms consistent.",
+            'business': "Use concise business language and preserve formal tone.",
+            'legal': "Use legal terminology and keep wording exact, without simplification.",
+            'medical': "Use standard medical terminology and keep drug/procedure names unchanged.",
+            'gaming': "Use gaming terminology common to players and preserve in-game names."
+        }
+
     async def run_ocr(self, pil_image, lang_tag='auto'):
         """Распознает текст через Windows OCR с указанным языком."""
         try:
@@ -90,14 +99,18 @@ class TranslatorEngine:
         except:
             return 'en', 'English'
 
-    def translate(self, text, target_lang_code="ru"):
+    def translate(self, text, target_lang_code="ru", translation_direction="general"):
         if not text.strip():
             return "Текст не обнаружен.", "Пусто"
             
         source_code, source_name = self.detect_language(text)
         target_name = self.LANG_MAP.get(target_lang_code, target_lang_code)
+        direction_hint = self.DIRECTION_HINTS.get(
+            translation_direction,
+            self.DIRECTION_HINTS['general']
+        )
         
-        print(f"[LLM DEBUG] {source_name} ({source_code}) -> {target_name} ({target_lang_code})")
+        print(f"[LLM DEBUG] {source_name} ({source_code}) -> {target_name} ({target_lang_code}), direction={translation_direction}")
         
         if source_code == target_lang_code:
             return f"{text}", source_name
@@ -106,6 +119,7 @@ class TranslatorEngine:
             f"You are a professional {source_name} ({source_code}) to {target_name} ({target_lang_code}) translator. "
             f"Your goal is to accurately convey the meaning and nuances of the original {source_name} text "
             f"while adhering to {target_name} grammar, vocabulary, and cultural sensitivities. "
+            f"Translation direction/style requirement: {direction_hint} "
             f"Produce only the {target_name} translation, without any additional explanations or commentary. "
             f"Please translate the following {source_name} text into {target_name}:\n\n"
             f"{text}"

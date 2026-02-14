@@ -37,13 +37,23 @@ OCR_LANGUAGES = {
     'es-ES': 'Spanish'
 }
 
+TRANSLATION_DIRECTIONS = {
+    'general': 'Общее',
+    'it': 'IT / Tech',
+    'business': 'Бизнес',
+    'legal': 'Юридическое',
+    'medical': 'Медицинское',
+    'gaming': 'Игры'
+}
+
 def load_config():
     default = {
         "window_width": 400, 
         "window_height": 250, 
         "target_lang": "ru", 
         "source_ocr_lang": "auto",
-        "translation_enabled": True
+        "translation_enabled": True,
+        "translation_direction": "general"
     }
     if os.path.exists(CONFIG_FILE):
         try:
@@ -68,13 +78,14 @@ class WorkerSignals(QObject):
     show_result = pyqtSignal(object, str, str, str, int, int)
 
 class SelectionWindow(QWidget):
-    def __init__(self, engine, signals, get_target_lang_callback, get_source_ocr_callback, get_translation_enabled_callback):
+    def __init__(self, engine, signals, get_target_lang_callback, get_source_ocr_callback, get_translation_enabled_callback, get_translation_direction_callback):
         super().__init__()
         self.engine = engine
         self.signals = signals
         self.get_target_lang = get_target_lang_callback
         self.get_source_ocr = get_source_ocr_callback
         self.get_translation_enabled = get_translation_enabled_callback
+        self.get_translation_direction = get_translation_direction_callback
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.pixmap = None
@@ -164,10 +175,11 @@ class SelectionWindow(QWidget):
             target_lang = self.get_target_lang()
             source_ocr_lang = self.get_source_ocr()
             translation_enabled = self.get_translation_enabled()
+            translation_direction = self.get_translation_direction()
             
-            threading.Thread(target=self.process_area, args=(img, source_ocr_lang, target_lang, translation_enabled, rect.x(), rect.y(), rect.height()), daemon=True).start()
+            threading.Thread(target=self.process_area, args=(img, source_ocr_lang, target_lang, translation_enabled, translation_direction, rect.x(), rect.y(), rect.height()), daemon=True).start()
 
-    def process_area(self, img, source_ocr_lang, target_lang, translation_enabled, x, y, h):
+    def process_area(self, img, source_ocr_lang, target_lang, translation_enabled, translation_direction, x, y, h):
         try:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
@@ -178,7 +190,7 @@ class SelectionWindow(QWidget):
             if ocr_text and ocr_text.strip():
                 if translation_enabled:
                     # 2. Перевод (если включен)
-                    translated, source_lang_name = self.engine.translate(ocr_text, target_lang)
+                    translated, source_lang_name = self.engine.translate(ocr_text, target_lang, translation_direction)
                     self.signals.show_result.emit(translated, ocr_text, source_lang_name, target_lang, x, y + h + 5)
                 else:
                     # Режим только OCR
@@ -320,8 +332,16 @@ class AppManager:
         self.current_target_lang = self.config.get("target_lang", "ru")
         self.current_ocr_lang = self.config.get("source_ocr_lang", "auto")
         self.translation_enabled = self.config.get("translation_enabled", True)
+        self.translation_direction = self.config.get("translation_direction", "general")
         
-        self.selection_win = SelectionWindow(self.engine, self.signals, self.get_target_lang, self.get_source_ocr, self.get_translation_enabled)
+        self.selection_win = SelectionWindow(
+            self.engine,
+            self.signals,
+            self.get_target_lang,
+            self.get_source_ocr,
+            self.get_translation_enabled,
+            self.get_translation_direction
+        )
         self.signals.show_selection.connect(self.selection_win.start)
         self.signals.show_result.connect(self.display_result)
         self.tray = None
@@ -330,6 +350,7 @@ class AppManager:
     def get_target_lang(self): return self.current_target_lang
     def get_source_ocr(self): return self.current_ocr_lang
     def get_translation_enabled(self): return self.translation_enabled
+    def get_translation_direction(self): return self.translation_direction
 
     def set_target_lang(self, code):
         self.current_target_lang = code
@@ -344,6 +365,11 @@ class AppManager:
     def toggle_translation(self):
         self.translation_enabled = not self.translation_enabled
         self.config["translation_enabled"] = self.translation_enabled
+        save_config(self.config)
+
+    def set_translation_direction(self, code):
+        self.translation_direction = code
+        self.config["translation_direction"] = code
         save_config(self.config)
 
     def display_result(self, text, ocr_text, source, target, x, y):
@@ -372,6 +398,9 @@ class AppManager:
 
         def make_ocr_action(code): return lambda icon, item: self.set_ocr_lang(code)
         def make_ocr_checked(code): return lambda item: self.current_ocr_lang == code
+
+        def make_direction_action(code): return lambda icon, item: self.set_translation_direction(code)
+        def make_direction_checked(code): return lambda item: self.translation_direction == code
         
         def on_toggle_translation(icon, item): self.toggle_translation()
         def is_translation_checked(item): return self.translation_enabled
@@ -384,6 +413,10 @@ class AppManager:
         for code, name in OCR_LANGUAGES.items():
             ocr_items.append(pystray.MenuItem(name, make_ocr_action(code), checked=make_ocr_checked(code), radio=True))
 
+        direction_items = []
+        for code, name in TRANSLATION_DIRECTIONS.items():
+            direction_items.append(pystray.MenuItem(name, make_direction_action(code), checked=make_direction_checked(code), radio=True))
+
         menu = pystray.Menu(
             pystray.MenuItem("Выделить область (Ctrl+Q)", on_activate),
             pystray.Menu.SEPARATOR,
@@ -391,6 +424,7 @@ class AppManager:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Исходный язык (OCR)", pystray.Menu(*ocr_items)),
             pystray.MenuItem("Целевой язык (Target)", pystray.Menu(*target_items)),
+            pystray.MenuItem("Направление перевода", pystray.Menu(*direction_items)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Выход", on_quit)
         )
