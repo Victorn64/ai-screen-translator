@@ -15,7 +15,7 @@ except ImportError:
 class TranslatorEngine:
     def __init__(self, model_name="translategemma:4b"):
         self.model = model_name
-        self.ollama_url = "http://localhost:11434/api/generate"
+        self.ollama_url = "http://127.0.0.1:11434/api/generate"
         
         self.LANG_MAP = {
             'ru': 'Russian',
